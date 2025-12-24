@@ -12,7 +12,7 @@ function TreeParticles({ isScattered, rotation }) {
   
   // Tạo particles data - lưu vị trí gốc
   const { positions, originalPositions, colors, sizes, opacities } = useMemo(() => {
-    const count = 3000
+    const count = 7000 // Tăng gấp đôi số lượng hạt
     const positions = new Float32Array(count * 3)
     const originalPositions = new Float32Array(count * 3)
     const colors = new Float32Array(count * 3)
@@ -22,35 +22,51 @@ function TreeParticles({ isScattered, rotation }) {
     for (let i = 0; i < count; i++) {
       const i3 = i * 3
       
-      // Tạo hình cone cây thông
-      const layer = Math.floor(i / (count / 8))
-      const maxRadius = 0.6 + layer * 0.3  // Giảm kích thước để vừa vặn
-      const angle = Math.random() * Math.PI * 2
-      const radius = Math.random() * maxRadius
-      const y = 3 - layer * 0.8 + Math.random() * 0.3  // Cây từ y=3 xuống y=-2.5
+      // --- LOGIC HÌNH NÓN XOẮN ỐC ---
+      // y đi từ 3.0 (đỉnh) xuống -2.5 (gốc)
+      const ratio = i / count
+      const y = 3.0 - (ratio * 5.5) 
       
-      const noise = (Math.random() - 0.5) * 0.2
-      positions[i3] = Math.cos(angle) * radius + noise
+      // Bán kính phụ thuộc vào độ cao (càng thấp càng to)
+      // Math.pow để hạt tập trung nhiều ở lõi hơn -> cây trông đặc hơn
+      const radiusBase = (3.2 - y) * 0.45 
+      const radius = radiusBase * Math.sqrt(Math.random()) 
+      
+      // Góc xoắn ốc để tạo vân cây đẹp
+      const spinAngle = y * 5.0 + Math.random() * 0.5
+      const angle = (i % 100) * 0.1 + spinAngle + Math.random() * Math.PI * 2
+
+      positions[i3] = Math.cos(angle) * radius
       positions[i3 + 1] = y
-      positions[i3 + 2] = Math.sin(angle) * radius + noise
+      positions[i3 + 2] = Math.sin(angle) * radius
       
       // Lưu vị trí gốc
       originalPositions[i3] = positions[i3]
       originalPositions[i3 + 1] = positions[i3 + 1]
       originalPositions[i3 + 2] = positions[i3 + 2]
       
-      // Màu sắc: 50% xanh, 30% vàng, 20% đỏ
-      const colorType = i % 10
-      if (colorType < 5) {
-        colors[i3] = 0.2; colors[i3 + 1] = 0.6; colors[i3 + 2] = 0.2
-      } else if (colorType < 8) {
-        colors[i3] = 1.0; colors[i3 + 1] = 0.8; colors[i3 + 2] = 0.0
+      // Màu sắc: Phân bố theo lớp để nhìn có chiều sâu
+      // Lõi cây màu đỏ/vàng, lá ngoài màu xanh
+      const distFromCenter = radius / radiusBase // 0 (lõi) -> 1 (vỏ)
+      
+      if (Math.random() > 0.85) {
+         // Đèn trang trí (Vàng/Đỏ)
+         if (Math.random() > 0.5) {
+             colors[i3] = 1.0; colors[i3+1] = 0.2; colors[i3+2] = 0.1; // Đỏ
+         } else {
+             colors[i3] = 1.0; colors[i3+1] = 0.9; colors[i3+2] = 0.1; // Vàng
+         }
+         sizes[i] = 0.35 + Math.random() * 0.2 // Đèn to hơn
       } else {
-        colors[i3] = 0.9; colors[i3 + 1] = 0.2; colors[i3 + 2] = 0.1
+         // Lá cây (Xanh) - Mix nhiều tone xanh
+         const greenMix = Math.random()
+         colors[i3] = 0.1 + greenMix * 0.2
+         colors[i3 + 1] = 0.5 + greenMix * 0.5
+         colors[i3 + 2] = 0.1 + greenMix * 0.2
+         sizes[i] = 0.15 + Math.random() * 0.2
       }
       
-      sizes[i] = 0.2 + Math.random() * 0.35  // Tăng kích thước particles
-      opacities[i] = 0.5 + Math.random() * 0.8  // Tăng độ đục ban đầu
+      opacities[i] = 0.6 + Math.random() * 0.4
     }
     
     return { positions, originalPositions, colors, sizes, opacities }
@@ -182,7 +198,7 @@ function TreeParticles({ isScattered, rotation }) {
             
             vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
             float distance = length(mvPosition.xyz);
-            float pointSize = size * (300.0 / distance);
+            float pointSize = size * (400.0 / distance); // Tăng size scaler lên 400
             gl_PointSize = pointSize;
             
             gl_Position = projectionMatrix * mvPosition;
@@ -374,6 +390,170 @@ function FallingSnow() {
   )
 }
 
+// Component hộp quà từ particles
+function GiftBoxes() {
+  const pointsRef = useRef()
+  
+  const { positions, originalPositions, colors, sizes, opacities, giftIndices, lidFlags } = useMemo(() => {
+    const giftCount = 6 // Giảm xuống 6 hộp để đỡ lag nếu máy yếu, nhưng tăng chất lượng mỗi hộp
+    const particlesPerGift = 30000 // Tăng mạnh số lượng hạt mỗi hộp
+    const totalCount = giftCount * particlesPerGift
+    
+    const positions = new Float32Array(totalCount * 3)
+    const originalPositions = new Float32Array(totalCount * 3)
+    const colors = new Float32Array(totalCount * 3)
+    const sizes = new Float32Array(totalCount)
+    const opacities = new Float32Array(totalCount)
+    const giftIndices = new Float32Array(totalCount)
+    const lidFlags = new Float32Array(totalCount)
+
+    // Vị trí hộp (Responsive tương đối)
+    const giftPositions = [
+        [-6, -3, 2], [6, -3, 2], // Gần
+        [-10, 2, -2], [10, 2, -2], // Xa vừa
+        [-14, -2, -5], [14, -2, -5] // Rất xa
+    ]
+
+    for (let g = 0; g < giftCount; g++) {
+        const basePos = giftPositions[g % giftPositions.length]
+        const boxSize = 1.2
+        const half = boxSize / 2
+        
+        for (let i = 0; i < particlesPerGift; i++) {
+            const idx = g * particlesPerGift + i
+            const i3 = idx * 3
+            
+            // LOGIC TẠO KHỐI LẬP PHƯƠNG ĐẶC (Solid Cube Surface)
+            // Chọn ngẫu nhiên 1 trong 6 mặt
+            const face = Math.floor(Math.random() * 6)
+            let x, y, z
+            const u = (Math.random() - 0.5) * boxSize
+            const v = (Math.random() - 0.5) * boxSize
+            
+            if (face === 0) { x=u; y=v; z=half; } // Trước
+            else if (face === 1) { x=u; y=v; z=-half; } // Sau
+            else if (face === 2) { x=half; y=u; z=v; } // Phải
+            else if (face === 3) { x=-half; y=u; z=v; } // Trái
+            else if (face === 4) { x=u; y=half; z=v; } // Trên (Nắp)
+            else { x=u; y=-half; z=v; } // Dưới
+            
+            // Xác định phần nắp (Lid)
+            let isLid = (face === 4) || (y > half * 0.6)
+            
+            // Logic Ruy Băng (Hình chữ thập)
+            const ribbonWidth = 0.25
+            let isRibbon = false
+            
+            if (face === 4 || face === 5) { // Mặt trên/dưới: chữ thập
+                if (Math.abs(x) < ribbonWidth || Math.abs(z) < ribbonWidth) isRibbon = true
+            } else if (face === 0 || face === 1) { // Trước/Sau: Dọc
+                if (Math.abs(x) < ribbonWidth) isRibbon = true
+            } else { // Trái/Phải: Dọc
+                if (Math.abs(z) < ribbonWidth) isRibbon = true
+            }
+
+            // Gán vị trí
+            positions[i3] = basePos[0] + x
+            positions[i3+1] = basePos[1] + y
+            positions[i3+2] = basePos[2] + z
+            
+            // Lưu gốc
+            originalPositions[i3] = positions[i3]
+            originalPositions[i3+1] = positions[i3+1]
+            originalPositions[i3+2] = positions[i3+2]
+            
+            // Màu sắc
+            if (isRibbon) {
+                colors[i3] = 1.0; colors[i3+1] = 1.0; colors[i3+2] = 1.0; // Trắng tinh
+                sizes[idx] = 0.08 // Ruy băng hạt nhỏ mịn
+            } else {
+                colors[i3] = 1.0; colors[i3+1] = 0.1; colors[i3+2] = 0.1; // Đỏ tươi
+                sizes[idx] = 0.12 // Hộp hạt to hơn chút để lấp đầy
+            }
+            
+            opacities[idx] = 0.8
+            giftIndices[idx] = g
+            lidFlags[idx] = isLid ? 1 : 0
+        }
+    }
+    
+    return { positions, originalPositions, colors, sizes, opacities, giftIndices, lidFlags }
+  }, [])
+
+  // Animation Nắp hộp
+  useFrame((state) => {
+      if (pointsRef.current) {
+        const time = state.clock.elapsedTime
+        const posAttr = pointsRef.current.geometry.attributes.position
+        
+        for(let i=0; i<posAttr.count; i++) {
+            const i3 = i*3
+            const gIdx = giftIndices[i]
+            const isLid = lidFlags[i] === 1
+            
+            // Chu kỳ mở nắp
+            const cycle = (time + gIdx) % 6
+            const isOpen = cycle > 3
+            
+            if (isLid && isOpen) {
+                // Mở lên và hơi nghiêng ra sau
+                const t = Math.min((cycle - 3) * 2, 1) // animation speed
+                const lift = t * 1.5 // Bay lên 1.5 đơn vị
+                
+                // Vị trí gốc
+                const ox = originalPositions[i3]
+                const oy = originalPositions[i3+1]
+                const oz = originalPositions[i3+2]
+                
+                // Lerp đơn giản
+                posAttr.array[i3] = ox 
+                posAttr.array[i3+1] = THREE.MathUtils.lerp(posAttr.array[i3+1], oy + lift, 0.1)
+                posAttr.array[i3+2] = oz 
+            } else {
+                // Đóng lại
+                posAttr.array[i3] = THREE.MathUtils.lerp(posAttr.array[i3], originalPositions[i3], 0.1)
+                posAttr.array[i3+1] = THREE.MathUtils.lerp(posAttr.array[i3+1], originalPositions[i3+1], 0.1)
+                posAttr.array[i3+2] = THREE.MathUtils.lerp(posAttr.array[i3+2], originalPositions[i3+2], 0.1)
+            }
+        }
+        posAttr.needsUpdate = true
+      }
+  })
+
+  return (
+    <points ref={pointsRef}>
+        <bufferGeometry>
+            <bufferAttribute attach="attributes-position" array={positions} count={positions.length/3} itemSize={3} />
+            <bufferAttribute attach="attributes-color" array={colors} count={colors.length/3} itemSize={3} />
+            <bufferAttribute attach="attributes-size" array={sizes} count={sizes.length} itemSize={1} />
+            <bufferAttribute attach="attributes-opacity" array={opacities} count={opacities.length} itemSize={1} />
+        </bufferGeometry>
+        <shaderMaterial transparent depthWrite={false} blending={THREE.AdditiveBlending}
+            vertexShader={`
+                attribute float size; attribute vec3 color; attribute float opacity;
+                varying vec3 vColor; varying float vOpacity;
+                void main() {
+                    vColor = color; vOpacity = opacity;
+                    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                    gl_PointSize = size * (500.0 / length(mv.xyz)); // Tăng size scaler lên
+                    gl_Position = projectionMatrix * mv;
+                }
+            `}
+            fragmentShader={`
+                varying vec3 vColor; varying float vOpacity;
+                void main() {
+                    float d = distance(gl_PointCoord, vec2(0.5));
+                    if(d > 0.5) discard;
+                    // Hạt của hộp quà nên đặc (solid) hơn là tỏa sáng (glow)
+                    float alpha = smoothstep(0.5, 0.3, d) * vOpacity; 
+                    gl_FragColor = vec4(vColor, alpha);
+                }
+            `}
+        />
+    </points>
+  )
+}
+
 // Component ngôi sao từ particles vàng lấp lánh
 function StarParticles({ isVisible = true, isScattered = false }) {
   const groupRef = useRef()
@@ -441,24 +621,28 @@ function StarParticles({ isVisible = true, isScattered = false }) {
       originalPositions[i3 + 1] = positions[i3 + 1]
       originalPositions[i3 + 2] = positions[i3 + 2]
       
-      // Màu sắc: các tone vàng nhẹ nhàng - giảm độ chói hơn nữa
-      const goldType = i % 4
-      if (goldType === 0) {
-        // Vàng kim nhạt
-        colors[i3] = 0.6; colors[i3 + 1] = 0.55; colors[i3 + 2] = 0.0
-      } else if (goldType === 1) {
-        // Vàng cam nhạt
-        colors[i3] = 0.65; colors[i3 + 1] = 0.45; colors[i3 + 2] = 0.0
-      } else if (goldType === 2) {
-        // Vàng sáng nhạt
-        colors[i3] = 0.7; colors[i3 + 1] = 0.6; colors[i3 + 2] = 0.2
-      } else {
-        // Vàng đồng nhạt
-        colors[i3] = 0.6; colors[i3 + 1] = 0.5; colors[i3 + 2] = 0.08
-      }
+      // Màu sắc: trắng tâm, vàng viền
+      const distanceFromCenter = Math.sqrt(starPos.x * starPos.x + starPos.y * starPos.y)
+      const isCenter = distanceFromCenter < 0.1
       
-      sizes[i] = 0.1 + Math.random() * 0.15  // Giảm kích thước hơn nữa
-      opacities[i] = 0.3 + Math.random() * 0.25  // Giảm opacity hơn nữa
+      if (isCenter) {
+        // Trắng tâm sáng rực
+        colors[i3] = 1.0; colors[i3 + 1] = 1.0; colors[i3 + 2] = 1.0
+        sizes[i] = 0.25 + Math.random() * 0.2  // Tâm to hơn
+        opacities[i] = 0.9 + Math.random() * 0.1  // Tâm sáng hơn
+      } else {
+        // Vàng viền rực rỡ
+        const goldType = i % 3
+        if (goldType === 0) {
+          colors[i3] = 1.0; colors[i3 + 1] = 0.9; colors[i3 + 2] = 0.0  // Vàng kim
+        } else if (goldType === 1) {
+          colors[i3] = 1.0; colors[i3 + 1] = 0.8; colors[i3 + 2] = 0.2  // Vàng cam
+        } else {
+          colors[i3] = 1.0; colors[i3 + 1] = 1.0; colors[i3 + 2] = 0.4  // Vàng sáng
+        }
+        sizes[i] = 0.15 + Math.random() * 0.2  // Viền vừa phải
+        opacities[i] = 0.7 + Math.random() * 0.3  // Viền sáng vừa
+      }
     }
     
     return { positions, originalPositions, colors, sizes, opacities }
@@ -590,7 +774,7 @@ function StarParticles({ isVisible = true, isScattered = false }) {
               
               vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
               float distance = length(mvPosition.xyz);
-              float pointSize = size * (400.0 / distance);
+              float pointSize = size * (600.0 / distance); // Tăng size riêng cho ngôi sao
               gl_PointSize = pointSize;
               
               gl_Position = projectionMatrix * mvPosition;
@@ -674,7 +858,7 @@ export default function ChristmasTreeWithGesture() {
         maxWidth: '280px',
         fontFamily: 'Arial'
       }}>
-        <div style={{ marginBottom: '10px', fontSize: '18px' }}>
+        {/* <div style={{ marginBottom: '10px', fontSize: '18px' }}>
           🎄 <strong>Christmas Tree Control</strong>
         </div>
         
@@ -690,7 +874,7 @@ export default function ChristmasTreeWithGesture() {
           💡 ✊ Closed Fist → Tree Form<br/>
           💡 👌 Pinch → Rotate<br/>
           📹 Camera: bottom-right corner
-        </div>
+        </div> */}
       </div>
       
       <Canvas
@@ -721,6 +905,9 @@ export default function ChristmasTreeWithGesture() {
         
         {/* Tuyết rơi */}
         <FallingSnow />
+        
+        {/* Hộp quà particles */}
+        <GiftBoxes />
         
         {/* Ngôi sao particles vàng - ẩn khi xòe tay, bung ra khi xòe tay */}
         <StarParticles isVisible={!isHandOpen} isScattered={isHandOpen} />
